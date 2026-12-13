@@ -467,6 +467,11 @@ export async function startServer(port: number, opts: ServerOptions = {}): Promi
       table.hostStart(playerId);
     }));
 
+    on("host:deal", handle(() => {
+      const { table, playerId } = ctx();
+      table.hostDeal(playerId);
+    }));
+
     on("host:pause", handle((raw) => {
       const p = obj(raw);
       const { table, playerId } = ctx();

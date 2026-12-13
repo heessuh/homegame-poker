@@ -210,7 +210,7 @@ input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 
 
 /* seats */
 .seat { --av: 40px; position: absolute; transform: translate(-50%, -50%); width: 72px; display: flex; flex-direction: column; align-items: center; z-index: 3; }
-.seat.me { --av: 46px; width: 150px; z-index: 4; top: 100% !important; transform: translate(-50%, -84%); }
+.seat.me { --av: 46px; width: 150px; z-index: 4; }
 .seat.me .card.lg { --cw: 42px; }
 .seat.empty { height: 40px; justify-content: center; }
 .sitbtn { background: rgba(10, 6, 3, .5); border: 1px dashed rgba(244, 235, 220, .45); color: var(--cream); border-radius: 99px; padding: 5px 10px; font-size: 11px; font-weight: 600; cursor: pointer; white-space: nowrap; transition: .15s; }
@@ -823,3 +823,83 @@ html, body { font-size: 16px; }
 .settle-list li { font-size: 14px; padding: 6px 10px; border-radius: 10px; background: rgba(0, 0, 0, .25); border: 1px solid var(--line); }
 .settle-list .amt-pay { float: right; color: var(--gold2); font-weight: 700; font-variant-numeric: tabular-nums; }
 .seat.toact .net.up { color: #1f6b3c; } .seat.toact .net.down { color: #9a2e22; }
+
+/* ---- Seats outside the oval (December 2026) ----
+   The oval is smaller and every seat box, with its cards, sits outside the rail: Table.tsx puts each seat's anchor on
+   the rail and --ox/--oy (the direction from the middle) push the whole box outward, so it only touches the rail.
+   Bets sit inside the felt on the top layer, so no name box can ever cover them, in any browser. */
+.table-wrap .seat, .table-wrap .seat.me {
+  transform: translate(calc(-50% + 50% * var(--ox, 0)), calc(-50% + 50% * var(--oy, 0)));
+}
+.table-wrap .bet { z-index: 8; }
+.table-wrap .bet .betamt { white-space: nowrap; box-shadow: 0 1px 4px rgba(0, 0, 0, .6); background: rgba(12, 7, 4, .82); }
+.table-wrap .seat-note, .table-wrap .tags { white-space: nowrap; }
+.dealmode { display: flex; flex-direction: column; gap: 4px; margin: 10px 0 4px; font-size: 13px; }
+.dealmode select { max-width: 100%; }
+.dealbtn { min-width: 220px; }
+
+/* Smaller seat boxes: a compact plate with the avatar beside the name and stack. */
+@media (max-width: 699px) {
+  .table-wrap .seat { width: 76px; --av: 30px; }
+  .table-wrap .seat.me { width: 140px; --av: 34px; }
+  .table-wrap .plate { margin-top: -8px; padding: 9px 3px 2px; border-radius: 9px; }
+  .table-wrap .name { font-size: 11px; }
+  .table-wrap .stack { font-size: 12px; }
+  .table-wrap .seat.me .name { font-size: 12px; }
+  .table-wrap .seat.me .stack { font-size: 13px; }
+  .table-wrap .seat-note { font-size: 10px; padding: 1px 6px; }
+  .table-wrap .tag { font-size: 9px; }
+  .table-wrap .card.sm { --cw: 26px; }
+  .table-wrap .cardrow.hole > .card.sm + .card.sm { margin-left: -13px; }
+  .table-wrap .cardrow.hole[data-n="4"] > .card.sm + .card.sm, .table-wrap .cardrow.hole[data-n="5"] > .card.sm + .card.sm { margin-left: -18px; }
+  .table-wrap .seat.me .card.lg { --cw: 38px; }
+}
+@media (min-width: 700px) {
+  .table-wrap {
+    --sw: clamp(112px, calc(var(--table-h) * .22), 168px);
+    --csm: clamp(34px, min(calc(var(--table-h) * .09), 5.4cqw), 64px);
+    --clg: clamp(46px, min(calc(var(--table-h) * .11), 6.6cqw), 78px);
+    --cmd: clamp(42px, min(calc(var(--table-h) * .13), 6.8cqw), 100px);
+  }
+  .table-wrap .seat { --av: clamp(28px, calc(var(--table-h) * .052), 40px); width: var(--sw); }
+  .table-wrap .seat.me { --av: clamp(32px, calc(var(--table-h) * .058), 44px); width: calc(var(--sw) * 1.15); }
+  .table-wrap .seat.empty { width: auto; }
+  .table-wrap .pod { gap: 6px; padding: 4px 6px 4px 9px; border-radius: 12px; }
+  .table-wrap .name { font-size: calc(var(--fs) * .82); }
+  .table-wrap .stack { font-size: calc(var(--fs) * .95); }
+  .table-wrap .net { font-size: calc(var(--fs) * .68); }
+  .table-wrap .secs { font-size: calc(var(--fs) * .75); top: -11px; right: -12px; padding: 1px 7px; }
+  .table-wrap .dealer { width: 20px; height: 20px; font-size: 11px; right: -6px; bottom: -6px; }
+  .table-wrap .tag { font-size: calc(var(--fs) * .62); padding: 1px 7px; }
+  .table-wrap .seat-note { font-size: calc(var(--fs) * .72); padding: 1px 8px; }
+  .table-wrap .rank { font-size: calc(var(--fs) * .7); padding: 2px 9px; }
+  .center { gap: clamp(5px, calc(var(--table-h) * .012), 10px); }
+}
+
+/* Anyone can fold away the right-hand column on a wide screen; the table then takes the full width. */
+.sidetoggle { display: none; }
+@media (min-width: 960px) {
+  .sidetoggle { display: inline-flex; }
+  .side-hidden .main { grid-template-columns: minmax(0, 1fr); }
+  .side-hidden .side { display: none; }
+  .side-hidden .table-wrap { --table-max: min(800px, calc((100vw - 40px) * 10 / 16)); }
+}
+/* The pot label hugs its text (the side-pot line sits under it), so bets near the rail stay clear of it. */
+.center .pot { display: grid; grid-template-columns: auto auto; justify-content: center; align-items: center; width: fit-content; max-width: 100%; }
+.center .pot .pots { grid-column: 1 / -1; }
+/* Phones: the oval is narrow, so bets show only the amount, the board is a touch smaller, and the table keeps room
+   above it for the top seat's cards. */
+@media (max-width: 699px) {
+  .table-wrap { margin-top: 26px; margin-bottom: 40px; }
+  .table-wrap .bet .chipstack { display: none; }
+  .table-wrap .bet .betamt { font-size: 11px; padding: 1px 6px; }
+  .table-wrap .card.md { --cw: clamp(29px, 8.2vw, 44px); }
+  .center .pot { font-size: 12.5px; padding: 3px 10px; }
+  .center .pot .chipstack { display: none; }
+}
+.seatbet { position: absolute; z-index: 8; white-space: nowrap; }
+.seatbet .betamt { display: inline-block; font-size: 11px; padding: 1px 7px; background: rgba(12, 7, 4, .9); border-color: rgba(244, 215, 155, .45); color: var(--gold2); box-shadow: 0 1px 4px rgba(0, 0, 0, .7); }
+@media (max-width: 699px) {
+  .table-wrap .ranks { max-width: 112%; }
+  .table-wrap .rank { white-space: normal; }
+}

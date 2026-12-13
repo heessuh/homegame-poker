@@ -25,6 +25,8 @@ export interface TableConfig {
   houseLimit: HouseLimit;
   /** "cents": 1 chip = 1 cent, shown as dollars ($1.25). "chips": plain numbers (tournaments always show chips). */
   money: "cents" | "chips";
+  /** "auto": the next hand is dealt by itself after a short break. "manual": the host presses Deal for every hand. */
+  dealMode: "auto" | "manual";
 }
 
 /**
@@ -120,6 +122,7 @@ export const DEFAULT_CONFIG: TableConfig = {
   stud: DEFAULT_STUD,
   houseLimit: DEFAULT_HOUSE_LIMIT,
   money: "cents",
+  dealMode: "auto",
 };
 
 /** "raise" covers both bet and raise; amount is the player's TOTAL contribution on this street after the action. */
@@ -362,6 +365,8 @@ export interface TableView {
   siteNotice: string | null;
   /** Time until the next hand is dealt, when one is scheduled (the break after a hand). Optional for old servers. */
   nextHandInMs?: number | null;
+  /** Manual dealing: the table is ready and waits for the host to press Deal. Optional for old servers. */
+  waitingForDeal?: boolean;
   /** Commitment to the server seed for the NEXT hand; clients answer with a "seed" event. Null when fair shuffling is off (test decks). */
   fairness: { nextHandNumber: number; serverSeedHash: string } | null;
 }
@@ -386,6 +391,8 @@ export interface ClientToServerEvents {
   action: (p: PlayerAction) => void;
   "host:start": () => void;
   "host:pause": (p: { paused: boolean }) => void;
+  /** Manual dealing: deal the next hand now. */
+  "host:deal": () => void;
   "host:setStack": (p: { playerId: string; amount: number }) => void;
   "host:config": (p: Partial<TableConfig>) => void;
   "host:kick": (p: { playerId: string }) => void;

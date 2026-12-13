@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { VARIANTS, tkoPoints } from "@homegame/engine";
 import type { SeatView, TableView, WinnerView } from "@homegame/engine";
 import { CardBack } from "./CardView";
@@ -49,7 +49,7 @@ export function Table({ view, onSit, onMe, send }: Props) {
   const stud = isStud(config);
   const points = VARIANTS[config.variant]?.scoring === "points";
   const seatedCount = view.seats.filter(Boolean).length;
-  const waitingTitle = view.status === "playing" ? (view.tournament?.level.isBreak ? "Break: play resumes soon" : "Next hand starting…") : seatedCount < 2
+  const waitingTitle = view.status === "playing" ? (view.tournament?.level.isBreak ? "Break: play resumes soon" : view.waitingForDeal ? "Waiting for the host to deal" : "Next hand starting…") : seatedCount < 2
     ? `${seatedCount} of 2 seated · ${view.you.seat === null ? "take a seat" : view.you.isHost ? "invite a friend" : "waiting for a player"}`
     : view.you.isHost ? "Host: press Start game" : "Waiting for the host to start";
   const board = hand?.board ?? [];
@@ -96,23 +96,50 @@ export function Table({ view, onSit, onMe, send }: Props) {
   }
 
   const wide = useWide();
-  const seatRx = wide ? 42 : 39; // seat ring, % of the table's width
-  const betF = wide ? 0.7 : 0.62; // bets sit this far out toward each seat
-  const pos = (seat: number, rx: number, ry: number) => {
+  // The oval (rail included), as % of the table box. Every seat box and its cards sit OUTSIDE it, touching the rail,
+  // so nothing a player shows can cover a bet or the board. Bets sit inside the felt, near each seat.
+  const { f: F, w: tableW } = useFeltFit(wrapRef, wide);
+  // A narrow table (phones, or a laptop with the side column open) pins bets to the players' boxes.
+  const pinBets = !wide || (tableW > 0 && tableW < 760);
+  const cx = (F.l + 100 - F.r) / 2, cy = (F.t + 100 - F.b) / 2;
+  const rx = (100 - F.l - F.r) / 2, ry = (100 - F.t - F.b) / 2;
+  const dir = (seat: number) => {
     const rel = (seat - anchor + n) % n;
     const theta = Math.PI / 2 + (rel * 2 * Math.PI) / n;
-    return { x: 50 + rx * Math.cos(theta), y: 50 + ry * Math.sin(theta) };
+    return { c: Math.cos(theta), s: Math.sin(theta) };
+  };
+  const seatStyle = (seat: number): React.CSSProperties => {
+    const { c, s } = dir(seat);
+    // Corner seats are pushed fully past the rail in both directions, so the box's inner corner only touches it.
+    const push = (v: number) => Math.sign(v) * Math.min(1, Math.abs(v) * 2);
+    return {
+      left: `calc(${cx + rx * c}% + ${12 * c}px)`, top: `calc(${cy + ry * s}% + ${12 * s}px)`,
+      ["--ox" as string]: push(c).toFixed(3), ["--oy" as string]: push(s).toFixed(3),
+    };
+  };
+  // Phones: each bet is pinned to its player's box, on the side facing the table, so it can't land on the pot or board.
+  const seatBetStyle = (seat: number): React.CSSProperties => {
+    const { c, s } = dir(seat);
+    if (Math.abs(s) >= Math.abs(c)) {
+      return s < 0 ? { top: "100%", left: "50%", transform: "translate(-50%, 2px)" } : { bottom: "100%", left: "50%", transform: "translate(-50%, -2px)" };
+    }
+    return c < 0 ? { left: "100%", top: "50%", transform: "translate(3px, -50%)" } : { right: "100%", top: "50%", transform: "translate(-3px, -50%)" };
+  };
+  const betAt = (seat: number) => {
+    const { c, s } = dir(seat);
+    const k = pinBets ? 0.95 : 0.88; // phones: bets sit on the rail by each player, clear of the pot and board
+    return { x: cx + rx * c * k, y: cy + ry * s * k };
   };
 
-  useTableMotion(wrapRef, view, (seat) => pos(seat, seatRx * betF, 37 * (wide ? 0.72 : 0.62)), winKey, winAmts);
+  useTableMotion(wrapRef, view, betAt, winKey, winAmts);
 
   return (
     <div className="table-wrap" ref={wrapRef}>
-      <div className="felt">
+      <div className="felt" style={{ left: `${F.l}%`, right: `${F.r}%`, top: `${F.t}%`, bottom: `${F.b}%` }}>
         <div className="felt-inner" />
       </div>
 
-      <div className="center">
+      <div className="center" style={{ top: `${cy + (wide ? 0 : 3)}%`, width: `${rx * 2 * 0.86}%` }}>
         {hand ? (
           <>
             <div className="pot" data-pot>
@@ -140,6 +167,7 @@ export function Table({ view, onSit, onMe, send }: Props) {
             {stud && studStatus && <div className="studstatus">{studStatus}</div>}
             <div className="phase">Hand #{hand.handNumber} · {hand.winners && view.status === "playing" && view.nextHandInMs != null
               ? <NextHandIn view={view} />
+              : hand.winners && view.waitingForDeal ? <span className="nexthand">waiting for the host to deal</span>
               : stud ? (STUD_STREETS[hand.phase] ?? hand.phase) : hand.phase}</div>
             {paused && !hand.winners && <div className="pausedbadge" role="status">Paused{view.you.isHost ? " · press Resume to continue" : " by the host"}</div>}
             {hand.winners && !pa && <WinBanner view={view} winners={hand.winners} />}
@@ -160,8 +188,7 @@ export function Table({ view, onSit, onMe, send }: Props) {
       </div>
 
       {view.seats.map((s, i) => {
-        const p = pos(i, seatRx, 37);
-        const style = { left: `${p.x}%`, top: `${p.y}%` };
+        const style = seatStyle(i);
         if (!s) {
           return (
             <div key={i} className="seat empty" style={style} data-seat={i}>
@@ -174,7 +201,7 @@ export function Table({ view, onSit, onMe, send }: Props) {
           );
         }
         const isMe = s.playerId === you.playerId;
-        const bp = pos(i, seatRx * betF, 37 * (isMe ? 0.5 : wide ? 0.72 : 0.62));
+        const bp = betAt(i);
         return (
           <SeatBlock
             key={i}
@@ -187,8 +214,6 @@ export function Table({ view, onSit, onMe, send }: Props) {
             leftMs={hand?.toActSeat === i ? leftMs : null}
             frozen={clockFrozen}
             timeoutSec={s.timeLimitSec ?? config.actionTimeoutSec}
-            isHost={you.isHost}
-            send={send}
             onMe={onMe}
             stud={stud}
             points={points}
@@ -199,11 +224,68 @@ export function Table({ view, onSit, onMe, send }: Props) {
             myHand={isMe && s.inHand && !s.folded ? liveHandLabel(config.variant, s.holeCards, board) : null}
             net={netOf(s.playerId)}
             betPos={bp}
+            seatBet={pinBets ? seatBetStyle(i) : null}
           />
         );
       })}
     </div>
   );
+}
+
+type Insets = { l: number; r: number; t: number; b: number };
+
+/**
+ * How far in from each edge of the table box the oval sits (in %), so every seat box fits outside it. It measures the
+ * seat boxes as this browser actually drew them (fonts differ between Chrome, Edge, Firefox and Safari), and only
+ * makes room, never takes it back, until the table changes size: the oval doesn't jitter as labels come and go.
+ */
+function useFeltFit(wrapRef: React.RefObject<HTMLDivElement | null>, wide: boolean): { f: Insets; w: number } {
+  const base: Insets = wide ? { l: 15, r: 15, t: 22, b: 27 } : { l: 21, r: 21, t: 20, b: 29 };
+  const [fit, setFit] = useState<{ key: string; f: Insets; w: number } | null>(null);
+  useLayoutEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const W = wrap.clientWidth, H = wrap.clientHeight;
+    if (!W || !H) return;
+    const key = `${W}x${H}`;
+    const need: Insets = { l: 0, r: 0, t: 0, b: 0 };
+    wrap.querySelectorAll<HTMLElement>(".seat").forEach((el) => {
+      const ox = parseFloat(el.style.getPropertyValue("--ox")) || 0;
+      const oy = parseFloat(el.style.getPropertyValue("--oy")) || 0;
+      // Only the parts every seat always has (cards and name box); short-lived labels may brush the rail.
+      let top = Infinity, bot = -Infinity;
+      el.querySelectorAll<HTMLElement>(":scope > .cardrow, :scope > .studcards, :scope > .pod, :scope > .plate").forEach((c) => {
+        top = Math.min(top, c.offsetTop);
+        bot = Math.max(bot, c.offsetTop + c.offsetHeight);
+      });
+      const w = el.offsetWidth + 16, h = (bot > top ? bot - top : el.offsetHeight) + 16;
+      if (oy <= -0.99) need.t = Math.max(need.t, h);
+      if (oy >= 0.99) need.b = Math.max(need.b, h);
+      if (ox <= -0.99) need.l = Math.max(need.l, w);
+      if (ox >= 0.99) need.r = Math.max(need.r, w);
+    });
+    const pct = (px: number, of: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, (px / of) * 100));
+    const measured: Insets = {
+      l: pct(need.l, W, 8, 30), r: pct(need.r, W, 8, 30),
+      t: pct(need.t, H, 10, wide ? 30 : 26), b: pct(need.b, H, 12, wide ? 34 : 30),
+    };
+    // Grow only (per table size), so the oval keeps its shape for the session.
+    const prev = fit && fit.key === key ? fit.f : null;
+    const next: Insets = prev
+      ? { l: Math.max(prev.l, measured.l), r: Math.max(prev.r, measured.r), t: Math.max(prev.t, measured.t), b: Math.max(prev.b, measured.b) }
+      : measured;
+    // Keep the oval left and right halves even, so the table looks balanced.
+    next.l = next.r = Math.max(next.l, next.r);
+    if (!prev || Math.abs(prev.l - next.l) + Math.abs(prev.t - next.t) + Math.abs(prev.b - next.b) > 0.3) setFit({ key, f: next, w: W });
+  });
+  useEffect(() => {
+    const wrap = wrapRef.current;
+    if (!wrap || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => setFit((f) => (f && f.key !== `${wrap.clientWidth}x${wrap.clientHeight}` ? null : f)));
+    ro.observe(wrap);
+    return () => ro.disconnect();
+  }, [wrapRef]);
+  return { f: fit?.f ?? base, w: fit?.w ?? 0 };
 }
 
 function initials(name: string): string {
@@ -221,7 +303,7 @@ function SeatBlock(props: {
   s: SeatView; isMe: boolean; style: React.CSSProperties; toAct: boolean; leftMs: number | null; frozen: boolean;
   timeoutSec: number; stud: boolean; points: boolean; board: string[]; wins?: WinnerView[]; showdownDim: boolean; shown?: ShownHand;
   myHand: string | null; net: number | null;
-  betPos: { x: number; y: number }; isHost: boolean; send: Send; onMe: () => void;
+  betPos: { x: number; y: number }; seatBet: React.CSSProperties | null; onMe: () => void;
 }) {
   const { s, isMe, toAct, wins } = props;
   const size = isMe ? "lg" : "sm";
@@ -233,7 +315,6 @@ function SeatBlock(props: {
   const secsText = secs === null ? "" : secs >= 60 ? `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}` : `${secs}s`;
   // The winning hand's rank, shown on the winner's cards. High and low halves each get their own badge.
   const ranks = wins ? [...new Map(wins.filter((w) => w.handName).map((w) => [w.half + "|" + w.handName, w])).values()] : [];
-  const hostCtl = props.isHost && toAct;
   const winTotal = wins?.reduce((a, w) => a + w.amount, 0) ?? 0;
   const cls = ["seat", isMe ? "me" : "", toAct ? "toact" : "", s.folded ? "folded" : "", s.sittingOut ? "out" : "",
     !s.connected ? "offline" : "", wins ? "winner" : "", props.showdownDim && !wins ? "loser" : ""].filter(Boolean).join(" ");
@@ -335,17 +416,14 @@ function SeatBlock(props: {
             +{fmt(winTotal)}{wins.some((w) => w.half !== "whole") ? ` ${wins.map((w) => (w.half === "high" ? "High" : w.half === "low" ? "Low" : "")).filter(Boolean).join("+")}` : ""}
           </div>
         ) : s.lastAction && !(s.folded && /^fold/i.test(s.lastAction)) ? (
-          <div className={`seat-note ${hostCtl ? "shift" : ""}`}>{s.lastAction}</div>
+          <div className="seat-note">{s.lastAction}</div>
         ) : null}
         {wins && <span key={winTotal} className="floatwin" aria-hidden="true">+{fmt(winTotal)}</span>}
-        {hostCtl && (
-          <div className="hostctl">
-            {props.leftMs !== null && <button onClick={() => props.send("host:addTime", { playerId: s.playerId, seconds: 30 })}>+30s</button>}
-            <button className="danger" onClick={() => props.send("host:forceTimeout", { playerId: s.playerId })}>Time out</button>
-          </div>
+        {props.seatBet && s.bet > 0 && (
+          <div className="seatbet" data-bet={props.idx} style={props.seatBet}><span className="betamt">{fmt(s.bet)}</span></div>
         )}
       </div>
-      {s.bet > 0 && (
+      {s.bet > 0 && !props.seatBet && (
         <div className="bet" data-bet={props.idx} style={{ left: `${props.betPos.x}%`, top: `${props.betPos.y}%` }}>
           <ChipStack amount={s.bet} bb={props.bb} small />
           <span className="betamt">{fmt(s.bet)}</span>

@@ -268,6 +268,9 @@ function Room({ view, send, connected, avatar, onAvatar, onName }: { view: Table
   useTableSounds(view);
   const [soundOn, setSoundOn] = useSoundOn();
   const [open, setOpen] = useState(false);
+  // Wide screens: anyone can fold away the right-hand column; remembered on this device.
+  const [sideHidden, setSideHidden] = useState(() => storeGet("hg.sideHidden") === "1");
+  const toggleSide = () => setSideHidden((h) => { storeSet("hg.sideHidden", h ? "0" : "1"); return !h; });
   const [tab, setTab] = useState<Tab>("log");
   const [sitSeat, setSitSeat] = useState<number | null>(null);
   const [pickAvatar, setPickAvatar] = useState(false);
@@ -302,7 +305,7 @@ function Room({ view, send, connected, avatar, onAvatar, onName }: { view: Table
   };
 
   return (
-    <div ref={roomRef} className={`room ${open ? "panel-open" : ""}`}>
+    <div ref={roomRef} className={`room ${open ? "panel-open" : ""} ${sideHidden ? "side-hidden" : ""}`}>
       {dealerWatch.alert && (
         <div className="ledger-banner" role="alert">
           <span><b>Dealer log warning:</b> {dealerWatch.alert} The host’s record of actions may have been altered.</span>
@@ -337,6 +340,9 @@ function Room({ view, send, connected, avatar, onAvatar, onName }: { view: Table
           {view.you.isHost && view.status === "paused" && <button className="btn small call" onClick={() => send("host:pause", { paused: false })}>Resume</button>}
           <SoundToggle on={soundOn} set={setSoundOn} where="top" />
           <button className="btn small" onClick={copy}>Copy link</button>
+          <button className="btn small sidetoggle" onClick={toggleSide} aria-expanded={!sideHidden} title={sideHidden ? "Show the log, ledger and settings column" : "Hide the side column to give the table more room"}>
+            {sideHidden ? "Show panel ‹" : "Hide panel ›"}
+          </button>
           <button className="btn small" onClick={() => setOpen(!open)} aria-expanded={open}>{open ? "Close" : "Menu"}</button>
         </div>
       </header>
@@ -351,6 +357,9 @@ function Room({ view, send, connected, avatar, onAvatar, onName }: { view: Table
             </details>
           )}
           <Table view={view} onSit={setSitSeat} onMe={() => setPickAvatar(true)} send={send} />
+          {view.you.isHost && view.waitingForDeal && (
+            <div className="startrow"><button className="btn call big dealbtn" onClick={() => send("host:deal")}>Deal next hand</button></div>
+          )}
           {view.you.isHost && view.status === "waiting" && seatedCount >= 2 && (
             <div className="startrow"><button className="btn call big" onClick={() => send("host:start")}>Start game</button></div>
           )}

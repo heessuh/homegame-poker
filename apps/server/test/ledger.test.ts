@@ -333,6 +333,14 @@ describe("dealer ledger: every host path is logged", () => {
     hostTournamentLevels: () => { const r = tour(); return { r, run: (h) => r.table.hostTournamentLevels(h, [{ smallBlind: 50, bigBlind: 100, minutes: 2 }, { smallBlind: 100, bigBlind: 200, minutes: 2 }]) }; },
     hostTournamentClock: () => { const r = tour(); return { r, run: (h) => r.table.hostTournamentClock(h, 5000) }; },
     hostSetLocked: () => { const r = rig(2); return { r, run: (h) => r.table.hostSetLocked(h, true) }; },
+    hostDeal: () => {
+      const r = rig(2, { dealMode: "manual" });
+      seatAll(r);
+      r.table.hostStart(r.ids[0]!);
+      r.clock.advance(1000);
+      foldAround(r);
+      return { r, run: (h) => r.table.hostDeal(h) };
+    },
     hostShuffleSeats: () => { const r = rig(2); seatAll(r); return { r, run: (h) => r.table.hostShuffleSeats(h) }; },
   };
 
