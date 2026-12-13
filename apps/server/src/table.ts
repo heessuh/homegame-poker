@@ -198,7 +198,7 @@ const HOST_HANDOFF_MS = 60_000;
 
 const CONFIG_KEYS = [
   "variant", "smallBlind", "bigBlind", "maxSeats", "actionTimeoutSec", "extensionSec", "minBuyIn", "maxBuyIn", "awardMode", "mode", "tournament",
-  "stud", "houseLimit", "money",
+  "stud", "houseLimit", "money", "dealMode",
 ] as const;
 
 const STUD_KEYS = Object.keys(DEFAULT_STUD);
@@ -244,7 +244,7 @@ const sha256Hex = (text: string): string => createHash("sha256").update(text, "u
 const CONFIG_LABELS: Record<string, string> = {
   variant: "game", smallBlind: "small blind", bigBlind: "big blind", maxSeats: "seats", actionTimeoutSec: "action timer (s)",
   extensionSec: "time extension (s)", minBuyIn: "minimum buy-in", maxBuyIn: "maximum buy-in", awardMode: "award mode", mode: "mode",
-  money: "money format", tournament: "tournament", stud: "stud stakes", houseLimit: "house limit",
+  money: "money format", dealMode: "dealing", tournament: "tournament", stud: "stud stakes", houseLimit: "house limit",
 };
 const MONEY_KEYS = new Set(["smallBlind", "bigBlind", "minBuyIn", "maxBuyIn", "stud.ante", "stud.minBet", "stud.maxBet", "stud.maxBetLastRound", "stud.downExchangeCost", "houseLimit.minBet", "houseLimit.maxBet"]);
 
@@ -300,6 +300,8 @@ export class Table {
   private startTimer: unknown = null;
   /** When the scheduled next hand will be dealt (server clock); only its distance from now is sent to clients. */
   private startDueAt: number | null = null;
+  /** Manual dealing: the host asked for the next hand (Start game or Deal); cleared when a hand begins. */
+  private dealRequested = false;
   private actionTimer: unknown = null;
   private endedAt: number | null = null;
   private nextDelay = FIRST_HAND_DELAY;
@@ -827,8 +829,23 @@ export class Table {
       this.addLog("The host started the game");
       rec(`${host.name} started the game`, { mode: this.config.mode, players: this.seated().map((p) => p.name) });
     }
+    this.dealRequested = true;
     this.syncClock();
     this.changed();
+  }
+
+  /** Manual dealing: the host deals the next hand. */
+  hostDeal(playerId: string): void {
+    this.asHost(playerId, "deal", (host, rec) => {
+      if (this.budgetNotice !== null) throw new UserError(this.budgetNotice);
+      if (this.status !== "playing") throw new UserError(this.status === "paused" ? "Resume the game first." : "Start the game first.");
+      if (this.handOpen()) throw new UserError("Wait until this hand is over.");
+      if (this.eligible().length < 2) throw new UserError("At least 2 players must be seated and in.");
+      if (this.startTimer !== null) return; // already dealing
+      this.dealRequested = true;
+      rec(`${host.name} dealt hand #${this.handCounter + 1}`, {});
+      this.changed();
+    });
   }
 
   hostPause(playerId: string, paused: boolean): void {
@@ -897,6 +914,12 @@ export class Table {
       next.maxSeats = Math.min(next.maxSeats, VARIANTS[next.variant].maxPlayers, 10);
     }
     this.validateConfig(next);
+    // The pace of dealing changes at once, even mid-hand: it only decides who starts the next hand.
+    if (next.dealMode !== this.config.dealMode) {
+      this.config = { ...this.config, dealMode: next.dealMode };
+      if (this.pendingConfig) this.pendingConfig = { ...this.pendingConfig, dealMode: next.dealMode };
+      if (next.dealMode === "manual") this.clearStartTimer();
+    }
     const tourneyChange = next.mode !== this.config.mode || JSON.stringify(next.tournament) !== JSON.stringify(this.config.tournament);
     if (tourneyChange && (this.handOpen() || this.t?.status === "running")) {
       throw new UserError("Tournament settings can only change when no tournament is running and no hand is in progress.");
@@ -960,6 +983,7 @@ export class Table {
     if (c.awardMode !== "auto" && c.awardMode !== "host") throw new UserError("Unknown award mode.");
     if (c.mode !== "cash" && c.mode !== "tournament") throw new UserError("Unknown game mode.");
     if (c.money !== "cents" && c.money !== "chips") throw new UserError("Unknown money format.");
+    if (c.dealMode !== "auto" && c.dealMode !== "manual") throw new UserError("Dealing must be automatic or manual.");
     this.validateStud(c.stud);
     this.validateHouse(c.houseLimit);
     this.validateTournament(c.tournament);
@@ -1330,6 +1354,14 @@ export class Table {
     this.onChange();
   }
 
+  /** Manual dealing: everything is ready for the next hand except the host's Deal. */
+  private waitingForDeal(): boolean {
+    if (this.config.dealMode !== "manual" || this.dealRequested || this.startTimer !== null) return false;
+    if (this.budgetNotice !== null || this.onBreak() || this.status !== "playing" || this.handOpen()) return false;
+    if (this.isTourney() && this.t?.status !== "running") return false;
+    return this.eligible().length >= 2;
+  }
+
   /** True while a tournament break level is running: no new hands are dealt. */
   private onBreak(): boolean {
     return this.isTourney() && this.t?.status === "running" && !!this.levelAt(this.t.levelIndex).isBreak;
@@ -1340,7 +1372,9 @@ export class Table {
     if (this.status !== "playing" || this.handOpen() || this.startTimer !== null) return;
     if (this.isTourney() && this.t?.status !== "running") return;
     if (this.eligible().length < 2) return;
-    const delay = this.endedAt === null ? FIRST_HAND_DELAY : Math.max(MIN_DELAY, this.nextDelay - (this.now() - this.endedAt));
+    const manual = this.config.dealMode === "manual";
+    if (manual && !this.dealRequested) return;
+    const delay = manual ? MIN_DELAY : this.endedAt === null ? FIRST_HAND_DELAY : Math.max(MIN_DELAY, this.nextDelay - (this.now() - this.endedAt));
     this.startDueAt = this.now() + delay;
     this.startTimer = this.sched.setTimeout(() => {
       this.startTimer = null;
@@ -1355,6 +1389,7 @@ export class Table {
     if (this.status !== "playing" || this.handOpen()) return;
     if (this.isTourney() && this.t?.status !== "running") return;
     if (this.eligible().length < 2) return;
+    this.dealRequested = false;
     this.applyPending();
     const { el, button, posts } = this.pickDealt(this.eligible());
     this.buttonSeat = button;
@@ -2063,6 +2098,14 @@ export class Table {
     return this.config.money === "cents" && !this.isTourney() ? formatCents(n) : String(n);
   }
 
+  /** A seat's last action ("Call 20", "Raise to 240") with the amount in dollars, matching the log ("$0.20"). */
+  private actionLabel(a: string | null): string | null {
+    if (a === null || this.config.money !== "cents" || this.isTourney()) return a;
+    return a
+      .replace(/^(Bet|Call|Raise to|All-in|Ante) (\d+)$/, (_m, w: string, n: string) => `${w} ${formatCents(Number(n))}`)
+      .replace(/\(−(\d+)\)/g, (_m, n: string) => `(−${formatCents(Number(n))})`);
+  }
+
   /** Converts the raw numbers in an engine-produced summary line to dollars (best effort). */
   private moneyLine(line: string): string {
     if (this.config.money !== "cents" || this.isTourney()) return line;
@@ -2117,7 +2160,7 @@ export class Table {
         upCards: hp && !hp.folded ? [...ups] : [],
         declared: revealed && hp && !hp.folded ? (hp.declared ?? null) : null,
         hasDeclared: !!hp && !hp.folded && hp.declared != null,
-        lastAction: hp ? hp.lastAction : null,
+        lastAction: hp ? this.actionLabel(hp.lastAction) : null,
       };
     }
     let hand: HandView | null = null;
@@ -2165,6 +2208,7 @@ export class Table {
       tournament: this.tournamentView(),
       siteNotice: this.budgetNotice,
       nextHandInMs: this.startDueAt !== null ? Math.max(0, this.startDueAt - this.now()) : null,
+      waitingForDeal: this.waitingForDeal(),
       fairness: this.deckSource ? null : { nextHandNumber: this.handCounter + 1, serverSeedHash: seedHash(this.nextServerSeed) },
     };
   }

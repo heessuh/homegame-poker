@@ -300,7 +300,7 @@ export async function makeFixtures(): Promise<Record<FixtureId, TableView>> {
       seat(1, "Alice", 2120, { avatar: "♠️", holeCount: 2, isButton: true }),
       seat(2, "You", 980, { avatar: "12", holeCards: cardsOf("Kc Qc") }),
       seat(3, "Bo", 0, { folded: true, inHand: false, lastAction: "Fold" }),
-      seat(4, "Dev", 1380, { avatar: "🦊", holeCount: 2, bet: 120, lastAction: "Bet 120" }),
+      seat(4, "Dev", 1380, { avatar: "🦊", holeCount: 2, bet: 120, lastAction: "Bet $1.20" }),
       null,
     ],
     hand: {

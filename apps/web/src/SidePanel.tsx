@@ -370,6 +370,12 @@ function HostPanel({ view, send }: { view: TableView; send: Send }) {
           {view.seatShufflePending ? "Seats shuffle after this hand" : "Shuffle seats"}
         </button>
       </div>
+      <label className="dealmode">Dealing
+        <select value={view.config.dealMode ?? "auto"} onChange={(e) => send("host:config", { dealMode: e.target.value as TableConfig["dealMode"] })}>
+          <option value="auto">Automatic: next hand after a short break</option>
+          <option value="manual">Manual: I press Deal for each hand</option>
+        </select>
+      </label>
 
       <h4>Settings</h4>
       {view.pendingConfig && <p className="note">Pending changes apply next hand.</p>}
