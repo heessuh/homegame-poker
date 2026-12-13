@@ -177,8 +177,11 @@ describe("getRngAudit over sockets", () => {
     await until(() => a.view!.seats.filter(Boolean).length === 2);
     a.emit("host:start");
     // Don't wait for the 30 s action timer: whoever is to act folds, so the hand finishes at once.
-    await until(() => !!(a.view?.hand?.legal || b.view?.hand?.legal));
-    (a.view?.hand?.legal ? a : b).emit("action", { type: "fold" });
+    // The clients check or call the moment it is their turn, so a hand can finish between two polls: wait for either
+    // a turn (then fold to end it at once) or a finished hand, whichever comes first.
+    await until(() => a.view!.handList.length >= 1 || !!(a.view?.hand?.legal || b.view?.hand?.legal));
+    const toAct = a.view?.hand?.legal ? a : b.view?.hand?.legal ? b : null;
+    if (toAct) toAct.emit("action", { type: "fold" });
     await until(() => a.view!.handList.length >= 1);
 
     const site = await audit(a, "site");

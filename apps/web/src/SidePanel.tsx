@@ -321,7 +321,19 @@ function HostPanel({ view, send }: { view: TableView; send: Send }) {
   const source = view.pendingConfig ?? view.config;
   const [draft, setDraft] = useState<TableConfig>(source);
   const key = JSON.stringify(source);
-  useEffect(() => setDraft(source), [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const prevSource = useRef(source);
+  useEffect(() => {
+    // Take what changed on the table (a game switch, another apply) without wiping unsaved edits to other fields.
+    const prev = prevSource.current;
+    prevSource.current = source;
+    setDraft((d) => {
+      const out = { ...d } as Record<string, unknown>;
+      for (const k of Object.keys(source) as (keyof TableConfig)[]) {
+        if (JSON.stringify(source[k]) !== JSON.stringify(prev[k])) out[k] = source[k];
+      }
+      return out as unknown as TableConfig;
+    });
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const num = (k: keyof TableConfig) => (e: React.ChangeEvent<HTMLInputElement>) =>
     setDraft({ ...draft, [k]: Number(e.target.value) });
   const stud = isStud(draft);
@@ -380,8 +392,9 @@ function HostPanel({ view, send }: { view: TableView; send: Send }) {
       <h4>Settings</h4>
       {view.pendingConfig && <p className="note">Pending changes apply next hand.</p>}
       <div className="form">
-        <label>Variant
-          <select value={draft.variant} onChange={(e) => setDraft({ ...draft, variant: e.target.value as VariantId })}>
+        {/* The game switches as soon as it is picked (from the next hand if one is in progress), like the picker at the top. */}
+        <label className="full">Game (changes when you pick; mid-hand, from the next hand)
+          <select value={source.variant} onChange={(e) => send("host:config", { variant: e.target.value as VariantId })}>
             {Object.values(VARIANTS).filter((v) => !v.retired || v.id === draft.variant).map((v) => <option key={v.id} value={v.id}>{gameLabel(v, { mode: draft.mode ?? view.config.mode, money: draft.money ?? view.config.money, houseLimit: hl })}</option>)}
           </select>
         </label>
